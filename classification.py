@@ -36,6 +36,7 @@ MODELS = [
     # "llama3.1:8b",
     # "mistral:7b",
     # "gemma4:12b",
+    # "phi4:latest"
 ]
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
@@ -100,6 +101,7 @@ def classify_document(model, document):
                 "prompt": prompt,
                 "stream": False,
                 "think": False,
+                "keep_alive": "0",
                 "options": {
                     "temperature": 0,
                     "seed": 42,
@@ -377,3 +379,4 @@ if __name__ == "__main__":
     print(f"End time: {end_time}")
     print(f"Total duration: {end_time - start_time}")
     print("=" * 60)
+
