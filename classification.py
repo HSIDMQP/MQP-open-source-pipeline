@@ -22,13 +22,6 @@ import json
 DATA_FOLDER = Path("data")
 RESULTS_FOLDER = Path("results")
 
-# Select the datasets you want to test.
-# Use ["dataset1.csv"] to test only one dataset.
-# Use ["dataset1.csv", "dataset2.csv"] for multiple datasets.
-DATASETS = [
-    "endava_data_n1_samples.csv"
-]
-
 # Select the models you want to test.
 # Use only one model for an initial test.
 MODELS = [
@@ -41,9 +34,68 @@ MODELS = [
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
+# =====================================================
+# 2. DATASET SELECTION
+# =====================================================
+
+def select_datasets():
+
+    # Find all CSV files in the data folder
+    available_datasets = sorted(DATA_FOLDER.glob("*.csv"))
+
+    if not available_datasets:
+
+        print("\nNo CSV datasets found in the data folder.")
+        return []
+
+    print("\n" + "=" * 60)
+    print("AVAILABLE DATASETS")
+    print("=" * 60)
+
+    for i, dataset in enumerate(available_datasets, start=1):
+        print(f"{i}. {dataset.name}")
+
+    print("\n0. Select all datasets")
+
+    while True:
+
+        choice = input(
+            "\nSelect dataset number(s), separated by commas: "
+        ).strip()
+
+        if choice == "0":
+            return available_datasets
+
+        try:
+
+            selected_numbers = [
+                int(number.strip())
+                for number in choice.split(",")
+            ]
+
+            if (
+                not selected_numbers
+                or len(set(selected_numbers)) != len(selected_numbers)
+                or any(
+                    number < 1 or number > len(available_datasets)
+                    for number in selected_numbers
+                )
+            ):
+
+                print("Invalid selection. Please try again.")
+                continue
+
+            return [
+                available_datasets[number - 1]
+                for number in selected_numbers
+            ]
+
+        except ValueError:
+
+            print("Please enter valid numbers.")
 
 # =====================================================
-# 2. ALLOWED CATEGORIES
+# 3. ALLOWED CATEGORIES
 # =====================================================
 
 categories = [
@@ -59,7 +111,7 @@ categories = [
 
 
 # =====================================================
-# 3. CLASSIFICATION PROMPT
+# 4. CLASSIFICATION PROMPT
 # =====================================================
 
 prompt_template = """
@@ -85,7 +137,7 @@ Category:
 
 
 # =====================================================
-# 4. CLASSIFY DOCUMENT USING OLLAMA
+# 5. CLASSIFY DOCUMENT USING OLLAMA
 # =====================================================
 
 def classify_document(model, document):
@@ -145,7 +197,7 @@ def classify_document(model, document):
 
 
 # =====================================================
-# 5. PROCESS ONE DATASET
+# 6. PROCESS ONE DATASET
 # =====================================================
 
 def process_dataset(input_file):
@@ -183,7 +235,7 @@ def process_dataset(input_file):
     confusion_file = output_folder / "confusion_matrices.json"
 
     # =================================================
-    # 6. RUN MODELS
+    # 7. RUN MODELS
     # =================================================
 
     results = []
@@ -231,7 +283,7 @@ def process_dataset(input_file):
             print(f"Predictions saved: {results_file}")
 
         # =================================================
-        # 7. CALCULATE METRICS
+        # 8. CALCULATE METRICS
         # =================================================
 
         y_true = df["Topic_group"].astype(str).str.strip()
@@ -292,7 +344,7 @@ def process_dataset(input_file):
         )
 
         # =================================================
-        # 8. CLASSIFICATION REPORT
+        # 9. CLASSIFICATION REPORT
         # =================================================
 
         report = classification_report(
@@ -310,7 +362,7 @@ def process_dataset(input_file):
         )
 
         # =================================================
-        # 9. CONFUSION MATRIX
+        # 10. CONFUSION MATRIX
         # =================================================
 
         cm = confusion_matrix(
@@ -354,22 +406,36 @@ def process_dataset(input_file):
 
 
 # =====================================================
-# 10. MAIN PROGRAM
+# 11. MAIN PROGRAM
 # =====================================================
+
 
 if __name__ == "__main__":
 
     RESULTS_FOLDER.mkdir(exist_ok=True)
+    DATA_FOLDER.mkdir(exist_ok=True)
 
     start_time = datetime.now()
 
     print("\nSTARTING CLASSIFICATION EXPERIMENT")
-    print(f"Datasets: {DATASETS}")
-    print(f"Models: {MODELS}")
 
-    for dataset in DATASETS:
+    # Select datasets interactively
+    selected_datasets = select_datasets()
 
-        process_dataset(dataset)
+    if not selected_datasets:
+        print("No datasets selected. Exiting.")
+        exit()
+
+    print("\nSelected datasets:")
+    for dataset in selected_datasets:
+        print(f"- {dataset.name}")
+
+    print(f"\nModels: {MODELS}")
+
+    # Process selected datasets
+    for dataset in selected_datasets:
+
+        process_dataset(dataset.name)
 
     end_time = datetime.now()
 
@@ -379,4 +445,3 @@ if __name__ == "__main__":
     print(f"End time: {end_time}")
     print(f"Total duration: {end_time - start_time}")
     print("=" * 60)
-

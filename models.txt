@@ -1,0 +1,14 @@
+Ollama version: 0.40.16
+
+Models used:
+- qwen3:8b
+- llama3.1:8b
+- mistral:7b
+- phi4:latest
+- gemma4:12b
+
+ollama pull qwen3:8b
+ollama pull llama3.1:8b
+ollama pull mistral:7b
+ollama pull phi4:latest
+ollama pull gemma4:12b
