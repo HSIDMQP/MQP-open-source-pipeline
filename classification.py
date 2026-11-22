@@ -14,6 +14,8 @@ from pathlib import Path
 from datetime import datetime
 import json
 
+import re  # [NEW] Used for detecting existing run folders
+
 
 # =====================================================
 # 1. CONFIGURATION
@@ -23,16 +25,16 @@ DATA_FOLDER = Path("data")
 RESULTS_FOLDER = Path("results")
 
 # Select the models you want to test.
-# Use only one model for an initial test.
 MODELS = [
-    "qwen3:8b"
-    # "llama3.1:8b",
-    # "mistral:7b",
-    # "gemma4:12b",
-    # "phi4:latest"
+    "qwen3:8b",
+    "llama3.1:8b",
+    "mistral:7b",
+    "gemma4:12b",
+    "phi4:latest",
 ]
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
+
 
 # =====================================================
 # 2. DATASET SELECTION
@@ -40,7 +42,6 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 
 def select_datasets():
 
-    # Find all CSV files in the data folder
     available_datasets = sorted(DATA_FOLDER.glob("*.csv"))
 
     if not available_datasets:
@@ -93,6 +94,7 @@ def select_datasets():
         except ValueError:
 
             print("Please enter valid numbers.")
+
 
 # =====================================================
 # 3. ALLOWED CATEGORIES
@@ -162,17 +164,18 @@ def classify_document(model, document):
             },
             timeout=300
         )
+
         response.raise_for_status()
 
         answer = response.json()["response"].strip()
 
         # Exact category match first
         for category in categories:
+
             if answer.lower() == category.lower():
                 return category
 
         # Handle additional text in the response
-        # Match only complete category names
         normalized_answer = answer.lower()
 
         matches = [
@@ -197,7 +200,56 @@ def classify_document(model, document):
 
 
 # =====================================================
-# 6. PROCESS ONE DATASET
+# 6. GET NEXT RUN NUMBER
+# =====================================================
+
+def get_next_run_number(dataset_folder):
+
+    dataset_folder.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    run_number = 1
+
+    while (dataset_folder / f"run{run_number}").exists():
+        run_number += 1
+
+    return run_number
+
+# =====================================================
+# 7. UPDATE OVERALL COMPARISON
+# =====================================================
+
+def update_overall_comparison(metrics):
+
+    overall_file = RESULTS_FOLDER / "overall_comparison.csv"
+
+    new_results = pd.DataFrame([metrics])
+
+    if overall_file.exists():
+
+        existing_results = pd.read_csv(overall_file)
+
+        updated_results = pd.concat(
+            [existing_results, new_results],
+            ignore_index=True
+        )
+
+    else:
+
+        updated_results = new_results
+
+    updated_results.to_csv(
+        overall_file,
+        index=False
+    )
+
+    print(f"\nOverall comparison updated: {overall_file}")
+
+
+# =====================================================
+# 8. PROCESS ONE DATASET
 # =====================================================
 
 def process_dataset(input_file):
@@ -209,6 +261,7 @@ def process_dataset(input_file):
     input_path = DATA_FOLDER / input_file
 
     if not input_path.exists():
+
         print(f"Dataset not found: {input_path}")
         return
 
@@ -219,75 +272,126 @@ def process_dataset(input_file):
     required_columns = ["Document", "Topic_group"]
 
     for column in required_columns:
+
         if column not in df.columns:
+
             print(f"Missing required column: {column}")
             return
 
-    # Create separate results folder for each dataset
     dataset_name = input_path.stem
 
-    output_folder = RESULTS_FOLDER / dataset_name
-    output_folder.mkdir(parents=True, exist_ok=True)
-
-    results_file = output_folder / "classification_results.csv"
-    metrics_file = output_folder / "model_metrics.csv"
-    report_file = output_folder / "classification_report.csv"
-    confusion_file = output_folder / "confusion_matrices.json"
-
     # =================================================
-    # 7. RUN MODELS
+    # 9. CREATE A NEW RUN FOLDER
     # =================================================
 
-    results = []
+    dataset_folder = RESULTS_FOLDER / dataset_name
+
+    run_number = get_next_run_number(dataset_folder)
+
+    run_folder = dataset_folder / f"run{run_number}"
+
+    run_folder.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    RUN_ID = f"run{run_number}"
+
+    print(f"\nStarting experiment: {RUN_ID}")
+    print(f"Results folder: {run_folder}")
+
+    # =================================================
+    # 10. RUN MODELS
+    # =================================================
 
     for model in MODELS:
 
-        column_name = "Predicted_" + model.replace(":", "_")
-
-        # Skip models that have already been classified
-        if column_name in df.columns:
-
-            print(f"\nPredictions already exist for {model}.")
-            print("Skipping this model.")
-
-            predictions = df[column_name].fillna("Invalid").tolist()
-
-        else:
-
-            predictions = []
-
-            print(f"\nRunning model: {model}")
-
-            for document in tqdm(
-                df["Document"],
-                desc=f"{model}",
-                unit="document"
-            ):
-
-                if pd.isna(document) or str(document).strip() == "":
-                    predictions.append("Invalid")
-                    continue
-
-                prediction = classify_document(
-                    model,
-                    str(document)
-                )
-
-                predictions.append(prediction)
-
-            df[column_name] = predictions
-
-            # Save predictions immediately after model finishes
-            df.to_csv(results_file, index=False)
-
-            print(f"Predictions saved: {results_file}")
+        print("\n" + "=" * 60)
+        print(f"RUNNING MODEL: {model}")
+        print("=" * 60)
 
         # =================================================
-        # 8. CALCULATE METRICS
+        # CREATE MODEL-SPECIFIC FOLDER
         # =================================================
 
-        y_true = df["Topic_group"].astype(str).str.strip()
-        y_pred = pd.Series(predictions).astype(str).str.strip()
+        model_name = (
+            model.replace(":", "_")
+            .replace(".", "_")
+        )
+
+        output_folder = run_folder / model_name
+
+        output_folder.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        # =================================================
+        # OUTPUT FILE PATHS
+        # =================================================
+
+        results_file = output_folder / "classification_results.csv"
+
+        metrics_file = output_folder / "model_metrics.csv"
+
+        report_file = output_folder / "classification_report.csv"
+
+        confusion_file = output_folder / "confusion_matrices.json"
+
+        # Use a fresh copy of the original dataset
+        model_df = df.copy()
+
+        column_name = "Predicted_" + model_name
+
+        predictions = []
+
+        # =================================================
+        # 11. CLASSIFY DOCUMENTS
+        # =================================================
+
+        for document in tqdm(
+            model_df["Document"],
+            desc=f"{model}",
+            unit="document"
+        ):
+
+            if pd.isna(document) or str(document).strip() == "":
+
+                predictions.append("Invalid")
+                continue
+
+            prediction = classify_document(
+                model,
+                str(document)
+            )
+
+            predictions.append(prediction)
+
+        # Save predictions
+        model_df[column_name] = predictions
+
+        model_df.to_csv(
+            results_file,
+            index=False
+        )
+
+        print(f"\nPredictions saved: {results_file}")
+
+        # =================================================
+        # 12. CALCULATE METRICS
+        # =================================================
+
+        y_true = (
+            model_df["Topic_group"]
+            .astype(str)
+            .str.strip()
+        )
+
+        y_pred = (
+            pd.Series(predictions)
+            .astype(str)
+            .str.strip()
+        )
 
         valid_rows = y_true.isin(categories)
 
@@ -295,16 +399,23 @@ def process_dataset(input_file):
         evaluation_pred = y_pred[valid_rows]
 
         if len(evaluation_true) == 0:
+
             print("No valid ground-truth categories found.")
             continue
 
         metrics = {
-            "Dataset": dataset_name,
+
+            "Run_ID": RUN_ID,
+
+            "Dataset": input_file,
+
             "Model": model,
+
             "Accuracy": accuracy_score(
                 evaluation_true,
                 evaluation_pred
             ),
+
             "Precision": precision_score(
                 evaluation_true,
                 evaluation_pred,
@@ -312,6 +423,7 @@ def process_dataset(input_file):
                 average="macro",
                 zero_division=0
             ),
+
             "Recall": recall_score(
                 evaluation_true,
                 evaluation_pred,
@@ -319,6 +431,7 @@ def process_dataset(input_file):
                 average="macro",
                 zero_division=0
             ),
+
             "F1 Score": f1_score(
                 evaluation_true,
                 evaluation_pred,
@@ -326,25 +439,26 @@ def process_dataset(input_file):
                 average="macro",
                 zero_division=0
             ),
+
             "Valid Documents": len(evaluation_true),
+
             "Invalid Predictions": sum(
                 p in ["Invalid", "Error"]
                 for p in evaluation_pred
             )
         }
 
-        results.append(metrics)
-
-        # Save metrics after each model
-        metrics_df = pd.DataFrame(results)
-
-        metrics_df.to_csv(
+        # Save individual model metrics
+        pd.DataFrame([metrics]).to_csv(
             metrics_file,
             index=False
         )
 
+        # [NEW] Update overall comparison
+        update_overall_comparison(metrics)
+
         # =================================================
-        # 9. CLASSIFICATION REPORT
+        # 13. CLASSIFICATION REPORT
         # =================================================
 
         report = classification_report(
@@ -362,7 +476,7 @@ def process_dataset(input_file):
         )
 
         # =================================================
-        # 10. CONFUSION MATRIX
+        # 14. CONFUSION MATRIX
         # =================================================
 
         cm = confusion_matrix(
@@ -372,48 +486,61 @@ def process_dataset(input_file):
         )
 
         confusion_data = {
+
+            "Run_ID": RUN_ID,
+
+            "Dataset": input_file,
+
             "Model": model,
+
             "Categories": categories,
+
             "Matrix": cm.tolist()
         }
 
-        # Preserve confusion matrices for other models
-        existing_matrices = []
-
-        if confusion_file.exists():
-            with open(confusion_file, "r") as f:
-                existing_matrices = json.load(f)
-
-        # Replace existing entry for this model
-        existing_matrices = [
-            item for item in existing_matrices
-            if item["Model"] != model
-        ]
-
-        existing_matrices.append(confusion_data)
-
         with open(confusion_file, "w") as f:
-            json.dump(existing_matrices, f, indent=4)
+
+            json.dump(
+                confusion_data,
+                f,
+                indent=4
+            )
+
+        print(f"\nConfusion matrix saved: {confusion_file}")
+
+        # =================================================
+        # 15. DISPLAY MODEL EVALUATION
+        # =================================================
 
         print("\nModel evaluation:")
-        print(pd.DataFrame([metrics]).to_string(index=False))
+
+        print(
+            pd.DataFrame([metrics]).to_string(
+                index=False
+            )
+        )
 
     print("\n" + "=" * 60)
     print(f"COMPLETED DATASET: {dataset_name}")
+    print(f"Completed run: {RUN_ID}")
     print("=" * 60)
 
-    print(f"\nResults saved in: {output_folder}")
-
 
 # =====================================================
-# 11. MAIN PROGRAM
+# 16. MAIN PROGRAM
 # =====================================================
-
 
 if __name__ == "__main__":
 
-    RESULTS_FOLDER.mkdir(exist_ok=True)
-    DATA_FOLDER.mkdir(exist_ok=True)
+    RESULTS_FOLDER.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    DATA_FOLDER.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
     start_time = datetime.now()
 
@@ -423,10 +550,12 @@ if __name__ == "__main__":
     selected_datasets = select_datasets()
 
     if not selected_datasets:
+
         print("No datasets selected. Exiting.")
-        exit()
+        raise SystemExit(0)
 
     print("\nSelected datasets:")
+
     for dataset in selected_datasets:
         print(f"- {dataset.name}")
 
@@ -445,3 +574,8 @@ if __name__ == "__main__":
     print(f"End time: {end_time}")
     print(f"Total duration: {end_time - start_time}")
     print("=" * 60)
+
+    print(
+        "\nOverall comparison saved at: "
+        f"{RESULTS_FOLDER / 'overall_comparison.csv'}"
+    )
