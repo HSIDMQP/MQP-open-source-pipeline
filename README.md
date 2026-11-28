@@ -202,5 +202,3 @@ Model performance can be compared using the generated evaluation metrics.
 - Each experiment generates a separate results folder to preserve previous runs.
 
 ---
-
-**Developed as part of an MQP research project evaluating the effectiveness of open-source Large Language Models for technical support document classification.**
