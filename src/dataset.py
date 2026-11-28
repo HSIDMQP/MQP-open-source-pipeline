@@ -1,4 +1,3 @@
-
 from .config import DATA_FOLDER
 
 
